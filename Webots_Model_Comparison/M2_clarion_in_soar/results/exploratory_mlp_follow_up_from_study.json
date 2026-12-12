@@ -1,0 +1,98 @@
+[
+ {
+  "cell": "anticipation/anticipation",
+  "measure": "lapse_rate",
+  "clarion": 0.3472002947171358,
+  "soar_mlp": 0.33357716044054636,
+  "p_tost": 0.01601122482679518,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/anticipation",
+  "measure": "room_c_cleaned_pct",
+  "clarion": 11.65,
+  "soar_mlp": 10.761500000000002,
+  "p_tost": 0.008577067955443662,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/anticipation",
+  "measure": "steps",
+  "clarion": 208.265,
+  "soar_mlp": 200.705,
+  "p_tost": 0.023394416385272176,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/anticipation",
+  "measure": "planning_calls",
+  "clarion": 41.375,
+  "soar_mlp": 39.84,
+  "p_tost": 0.04578856675707632,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/constant",
+  "measure": "lapse_rate",
+  "clarion": 0.3314488903479598,
+  "soar_mlp": 0.3201180408858427,
+  "p_tost": 0.01513648440005777,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/constant",
+  "measure": "room_c_cleaned_pct",
+  "clarion": 4.984,
+  "soar_mlp": 4.497,
+  "p_tost": 0.007536401529796177,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/constant",
+  "measure": "steps",
+  "clarion": 184.49,
+  "soar_mlp": 181.9,
+  "p_tost": 0.012801754418226285,
+  "equivalent": true
+ },
+ {
+  "cell": "anticipation/constant",
+  "measure": "planning_calls",
+  "clarion": 38.11,
+  "soar_mlp": 37.525,
+  "p_tost": 0.028853639086436123,
+  "equivalent": true
+ },
+ {
+  "cell": "shift/quiet",
+  "measure": "lapse_rate",
+  "clarion": 0.34517032721594376,
+  "soar_mlp": 0.3394262202616286,
+  "p_tost": 0.005035179201638873,
+  "equivalent": true
+ },
+ {
+  "cell": "shift/quiet",
+  "measure": "room_c_cleaned_pct",
+  "clarion": 10.410499999999999,
+  "soar_mlp": 12.300999999999998,
+  "p_tost": 0.035168952654389754,
+  "equivalent": true
+ },
+ {
+  "cell": "shift/quiet",
+  "measure": "steps",
+  "clarion": 255.305,
+  "soar_mlp": 263.08,
+  "p_tost": 0.011535443846484406,
+  "equivalent": true
+ },
+ {
+  "cell": "shift/quiet",
+  "measure": "planning_calls",
+  "clarion": 56.24,
+  "soar_mlp": 57.505,
+  "p_tost": 0.013769428993841136,
+  "equivalent": true
+ }
+]

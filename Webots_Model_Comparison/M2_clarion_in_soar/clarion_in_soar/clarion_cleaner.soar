@@ -1,0 +1,630 @@
+###############################################################################
+# clarion_cleaner.soar
+#
+# The CLARION self-control cleaning robot (pyclarion_sc/robot/controller.py),
+# rebuilt in Soar 9.6.
+#
+# One CLARION cycle = five Soar operators, run in this order:
+#
+#   1. begin-cycle          new perception arrived: clear the last command,
+#                           update time on task (Eq. 6)
+#   2. keep-goal /          MCS goal choice (Eq. 7) with goal persistence
+#      switch-goal /
+#      choose-goal
+#   3. set-explicitness     MCS explicitness: 21 operators, one per level,
+#      (or a fixed /        numeric preference = U_j / tau  (Eqs. 2-4)
+#      situational one)
+#   4. choose-level         ACS integration: top level acts with
+#                           probability p_explicit
+#   5. plan-step /          ACS top level (explicit plan rules P1-P5) or
+#      habit-step           bottom level (habit Q-values), then output
+#
+# How CLARION's numbers become Soar:
+#   * Drive strengths, goal strengths and value(g) are i-supported
+#     elaborations, recomputed automatically whenever the input changes.
+#   * Every Boltzmann choice in CLARION becomes a set of operators with
+#     numeric-indifferent preferences, and Soar's own Boltzmann selection
+#     (temperature 1) picks one. Each preference is divided by the CLARION
+#     temperature of that choice, so p(j) = exp(U_j/tau)/sum exp(U_k/tau)
+#     exactly as in CLARION.
+#   * Persistent things (current goal, time on task) are o-supported.
+#
+# Python writes ^cycle N each time it wants a decision and reads
+# ^command (with ^cycle N) from the output-link.
+###############################################################################
+
+###############################################################################
+# 0. INITIALIZE
+###############################################################################
+
+sp {propose*initialize
+   (state <s> ^superstate nil -^clarion)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name initialize)
+}
+
+sp {apply*initialize
+   (state <s> ^operator.name initialize)
+-->
+   (<s> ^clarion <c>)
+   (<c> ^stage idle ^done-cycle -1 ^time-on-task 0.0 ^phase1-over false
+        ^level 0 ^level 1 ^level 2 ^level 3 ^level 4 ^level 5 ^level 6
+        ^level 7 ^level 8 ^level 9 ^level 10 ^level 11 ^level 12 ^level 13
+        ^level 14 ^level 15 ^level 16 ^level 17 ^level 18 ^level 19 ^level 20)
+}
+
+###############################################################################
+# 1. BEGIN A NEW CYCLE
+###############################################################################
+
+sp {propose*begin-cycle
+   (state <s> ^clarion <c> ^io.input-link.cycle <n>)
+   (<c> ^stage idle ^done-cycle {<> <n>})
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name begin-cycle ^cycle <n>)
+}
+
+sp {apply*begin-cycle
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name begin-cycle ^cycle <n>)
+-->
+   (<c> ^stage idle - ^stage goal ^cycle <n>)
+}
+
+# forget everything that belonged to the previous cycle.
+# (Apply rules fire in waves; testing ^stage idle makes these fire only in
+#  the first wave, so they never touch what begin-cycle itself just added.)
+sp {apply*begin-cycle*clear
+   (state <s> ^operator.name begin-cycle ^clarion <c>)
+   (<c> ^stage idle ^{<a> << cycle p-explicit level-index source draw >>} <v>)
+-->
+   (<c> ^<a> <v> -)
+}
+
+sp {apply*begin-cycle*clear-command
+   (state <s> ^operator.name begin-cycle ^io.output-link <ol>)
+   (<ol> ^command <cmd>)
+-->
+   (<ol> ^command <cmd> -)
+}
+
+# Eq. 6: time on the drive-satisfying task grows only while cleaning room A
+sp {apply*begin-cycle*time-on-task
+   (state <s> ^operator.name begin-cycle ^clarion <c>
+              ^io.input-link <il>)
+   (<il> ^phase cleaning-a ^params <p>)
+   (<p> ^k-decline {<k> > 0.0} ^dt-per-decision <dt>)
+   (<c> ^stage idle ^time-on-task <t>)
+-->
+   (<c> ^time-on-task <t> - ^time-on-task (+ <t> <dt>))
+}
+
+# leaving room A: the goal's satisfaction returns to its normal value
+sp {apply*begin-cycle*phase1-over
+   (state <s> ^operator.name begin-cycle ^clarion <c>
+              ^io.input-link <il>)
+   (<il> -^phase cleaning-a ^params.k-decline {> 0.0})
+   (<c> ^phase1-over false)
+-->
+   (<c> ^phase1-over false - ^phase1-over true)
+}
+
+###############################################################################
+# MS: DRIVES (i-supported elaborations)   strength = stimulus x deficit (Eq. 5)
+###############################################################################
+
+# achievement stimulus depends on where the robot is (anticipation scenario)
+sp {ms*achievement*stimulus*ahead
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^phase approaching-c ^params.stimulus-ahead <v>)
+-->
+   (<c> ^ach-stimulus <v>)
+}
+
+sp {ms*achievement*stimulus*after
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^phase << past-c inside-c >> ^params.stimulus-after <v>)
+-->
+   (<c> ^ach-stimulus <v>)
+}
+
+sp {ms*achievement*stimulus*default
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^phase {<ph> <> approaching-c <> past-c <> inside-c}
+         ^params.achievement-stimulus <v>)
+-->
+   (<c> ^ach-stimulus <v>)
+}
+
+# Eq. 6: deficit(t) = deficit(0) - k * time-on-task, never below 0
+sp {ms*achievement*deficit*raw
+   (state <s> ^clarion <c> ^io.input-link.params <p>)
+   (<p> ^achievement-deficit <d0> ^k-decline <k>)
+   (<c> ^time-on-task <t>)
+-->
+   (<c> ^ach-deficit-raw (- <d0> (* <k> <t>)))
+}
+
+sp {ms*achievement*deficit*positive
+   (state <s> ^clarion <c>)
+   (<c> ^ach-deficit-raw {<d> > 0.0})
+-->
+   (<c> ^ach-deficit <d>)
+}
+
+sp {ms*achievement*deficit*floor
+   (state <s> ^clarion <c>)
+   (<c> ^ach-deficit-raw {<= 0.0})
+-->
+   (<c> ^ach-deficit 0.0)
+}
+
+sp {ms*achievement*strength
+   (state <s> ^clarion <c>)
+   (<c> ^ach-stimulus <st> ^ach-deficit <d>)
+-->
+   (<c> ^ach-strength (* <st> <d>))
+}
+
+# energy: stimulus 0.6 x deficit (1 - battery)
+sp {ms*energy*strength
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^battery <b> ^params.energy-stimulus <st>)
+-->
+   (<c> ^energy-deficit (- 1.0 <b>)
+        ^energy-strength (* <st> (- 1.0 <b>)))
+}
+
+###############################################################################
+# MCS: GOAL STRENGTHS (Eq. 7) AND VALUE OF EACH GOAL (Eq. 3)
+###############################################################################
+
+sp {mcs*goal-strength*clean
+   (state <s> ^clarion <c>)
+   (<c> ^ach-strength <a>)
+-->
+   (<c> ^gs <g>)
+   (<g> ^name clean_assigned ^strength <a>)
+}
+
+sp {mcs*goal-strength*recharge
+   (state <s> ^clarion <c>)
+   (<c> ^energy-strength <e>)
+-->
+   (<c> ^gs <g>)
+   (<g> ^name recharge ^strength <e>)
+}
+
+# satisfaction of "clean assigned rooms": phase-1 value until room A is done
+sp {mcs*satisfaction*phase1
+   (state <s> ^clarion <c> ^io.input-link.params.phase1-satisfaction <v>)
+   (<c> ^phase1-over false)
+-->
+   (<c> ^clean-satisfaction <v>)
+}
+
+sp {mcs*satisfaction*normal
+   (state <s> ^clarion <c> ^io.input-link.params.achievement-satisfaction <v>)
+   (<c> ^phase1-over true)
+-->
+   (<c> ^clean-satisfaction <v>)
+}
+
+sp {mcs*value*clean
+   (state <s> ^clarion <c>)
+   (<c> ^goal clean_assigned ^ach-strength <a> ^clean-satisfaction <sat>)
+-->
+   (<c> ^value (* <a> <sat>))
+}
+
+sp {mcs*value*recharge
+   (state <s> ^clarion <c> ^io.input-link.params.energy-satisfaction <sat>)
+   (<c> ^goal recharge ^energy-strength <e>)
+-->
+   (<c> ^value (* <e> <sat>))
+}
+
+###############################################################################
+# 2. MCS: GOAL CHOICE WITH GOAL PERSISTENCE
+#    Keep the current goal unless it is achieved or another goal is stronger
+#    by more than the switch margin; otherwise Boltzmann over goal strengths.
+###############################################################################
+
+sp {mcs*goal-achieved*recharge
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<c> ^goal recharge)
+   (<il> ^at-dock true ^battery >= 0.95)
+-->
+   (<c> ^goal-achieved true)
+}
+
+sp {mcs*goal-achieved*clean
+   (state <s> ^clarion <c> ^io.input-link.assigned-done true)
+   (<c> ^goal clean_assigned)
+-->
+   (<c> ^goal-achieved true)
+}
+
+sp {mcs*switch-threshold
+   (state <s> ^clarion <c> ^io.input-link.params.switch-margin <m>)
+   (<c> ^goal <g> ^gs <gs>)
+   (<gs> ^name <g> ^strength <cur>)
+-->
+   (<c> ^switch-threshold (+ <cur> <m>))
+}
+
+sp {mcs*rival-much-stronger
+   (state <s> ^clarion <c>)
+   (<c> ^goal <g> ^switch-threshold <th> ^gs <gs>)
+   (<gs> ^name {<other> <> <g>} ^strength > <th>)
+-->
+   (<c> ^stronger-rival <other>)
+}
+
+sp {propose*keep-goal
+   (state <s> ^clarion <c>)
+   (<c> ^stage goal ^goal <g> -^goal-achieved true -^stronger-rival)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name keep-goal)
+}
+
+sp {propose*switch-goal
+   (state <s> ^clarion <c>)
+   (<c> ^stage goal ^goal <g> -^goal-achieved true ^stronger-rival <new>)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name switch-goal ^goal <new>)
+}
+
+# no goal yet, or the goal is achieved: one operator per goal, Boltzmann choice
+sp {propose*choose-goal*fresh
+   (state <s> ^clarion <c> ^io.input-link.params.goal-temperature <tau>)
+   (<c> ^stage goal -^goal ^gs <gs>)
+   (<gs> ^name <g> ^strength <st>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name choose-goal ^goal <g> ^u (/ <st> <tau>))
+}
+
+sp {propose*choose-goal*achieved
+   (state <s> ^clarion <c> ^io.input-link.params.goal-temperature <tau>)
+   (<c> ^stage goal ^goal-achieved true ^gs <gs>)
+   (<gs> ^name <g> ^strength <st>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name choose-goal ^goal <g> ^u (/ <st> <tau>))
+}
+
+sp {apply*keep-goal
+   (state <s> ^operator.name keep-goal ^clarion <c>)
+-->
+   (<c> ^stage goal - ^stage explicitness)
+}
+
+sp {apply*set-goal
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name << switch-goal choose-goal >> ^goal <new>)
+-->
+   (<c> ^goal <new> ^stage goal - ^stage explicitness)
+}
+
+sp {apply*set-goal*remove-old
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name << switch-goal choose-goal >> ^goal <new>)
+   (<c> ^goal {<old> <> <new>})
+-->
+   (<c> ^goal <old> -)
+}
+
+###############################################################################
+# 3. MCS: EXPLICITNESS
+#    U_j = j * (alpha * value(g) - c), j = 0..20, Boltzmann at tau.
+#    p_explicit = j / 20.
+###############################################################################
+
+sp {propose*set-explicitness
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^controller clarion ^busy false ^params <p>)
+   (<p> ^alpha <alpha> ^cost <cost> ^temperature <tau>)
+   (<c> ^stage explicitness ^value <v> ^level <j>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name set-explicitness ^level <j> ^source utility
+        ^u (/ (* <j> (- (* <alpha> <v>) <cost>)) <tau>))
+}
+
+sp {apply*set-explicitness
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name set-explicitness ^level <j> ^source <src>)
+-->
+   (<c> ^level-index <j> ^p-explicit (/ <j> 20.0) ^source <src>
+        ^stage explicitness - ^stage level)
+}
+
+# capacity scenario: a busy computer sets explicitness directly
+sp {propose*situational-explicitness
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^controller clarion ^busy true)
+   (<c> ^stage explicitness)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name situational-explicitness)
+}
+
+sp {apply*situational-explicitness
+   (state <s> ^operator.name situational-explicitness ^clarion <c>
+              ^io.input-link.params <p>)
+   (<p> ^busy-lo <lo> ^busy-hi <hi>)
+-->
+   (<c> ^level-index -1 ^source situation
+        ^p-explicit (+ <lo> (* (- <hi> <lo>) (rand-float 1.0)))
+        ^stage explicitness - ^stage level)
+}
+
+# comparison robots: always plan, or never plan
+sp {propose*fixed-explicitness
+   (state <s> ^clarion <c> ^io.input-link.controller {<ctl> << plan_only habit_only >>})
+   (<c> ^stage explicitness)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name fixed-explicitness ^controller <ctl>)
+}
+
+sp {apply*fixed-explicitness*plan
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name fixed-explicitness ^controller plan_only)
+-->
+   (<c> ^level-index -1 ^source fixed ^p-explicit 1.0
+        ^stage explicitness - ^stage level)
+}
+
+sp {apply*fixed-explicitness*habit
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name fixed-explicitness ^controller habit_only)
+-->
+   (<c> ^level-index -1 ^source fixed ^p-explicit 0.0
+        ^stage explicitness - ^stage level)
+}
+
+###############################################################################
+# ACS TOP LEVEL: the explicit plan (rules P1-P5), as i-supported "applicable"
+# elaborations. A rule only applies under its goal.
+###############################################################################
+
+sp {acs*top*P1
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<c> ^goal clean_assigned)
+   (<il> ^in-assigned-with-dirt true ^quiet-zone true)
+-->
+   (<c> ^applicable <r>)
+   (<r> ^rule P1 ^option clean_quiet)
+}
+
+sp {acs*top*P2
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<c> ^goal clean_assigned)
+   (<il> ^in-assigned-with-dirt true ^quiet-zone false)
+-->
+   (<c> ^applicable <r>)
+   (<r> ^rule P2 ^option clean_full)
+}
+
+sp {acs*top*P3
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<c> ^goal clean_assigned)
+   (<il> ^in-assigned-with-dirt false ^assigned-done false)
+-->
+   (<c> ^applicable <r>)
+   (<r> ^rule P3 ^option next_room)
+}
+
+sp {acs*top*P4
+   (state <s> ^clarion <c> ^io.input-link.assigned-done true)
+   (<c> ^goal clean_assigned)
+-->
+   (<c> ^applicable <r>)
+   (<r> ^rule P4 ^option dock)
+}
+
+sp {acs*top*P5
+   (state <s> ^clarion <c>)
+   (<c> ^goal recharge)
+-->
+   (<c> ^applicable <r>)
+   (<r> ^rule P5 ^option dock)
+}
+
+###############################################################################
+# ACS BOTTOM LEVEL: habit Q-values
+#   mode "rules": the dirt-chasing habit function that CLARION's MLP was
+#                 trained to imitate, written as Soar rules (Soar has no
+#                 neural networks).
+#   mode "mlp":   Q-values from CLARION's trained MLP arrive on the input-link
+#                 (the network is treated as an external module).
+###############################################################################
+
+sp {acs*bottom*mlp
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode mlp ^habit-q <h>)
+   (<h> ^option <opt> ^q <q>)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option <opt> ^q <q>)
+}
+
+sp {acs*bottom*clean-in-room
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^in-assigned-with-dirt true)
+-->
+   (<c> ^habit <x1> ^habit <x2>)
+   (<x1> ^option clean_quiet ^q 0.25)
+   (<x2> ^option clean_full ^q 0.55)
+}
+
+sp {acs*bottom*clean-elsewhere
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^in-assigned-with-dirt false)
+-->
+   (<c> ^habit <x1> ^habit <x2>)
+   (<x1> ^option clean_quiet ^q 0.0)
+   (<x2> ^option clean_full ^q 0.0)
+}
+
+sp {acs*bottom*next-room*go
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^in-assigned-with-dirt false ^assigned-done false)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option next_room ^q 0.40)
+}
+
+sp {acs*bottom*next-room*here
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^in-assigned-with-dirt true)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option next_room ^q 0.0)
+}
+
+sp {acs*bottom*next-room*done
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^in-assigned-with-dirt false ^assigned-done true)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option next_room ^q 0.0)
+}
+
+# close, very dirty cells are very attractive
+sp {acs*bottom*detour
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^temptation <t> ^temptation-distance <d>)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option detour ^q (* 0.95 (* <t> (- 1.0 (* 0.5 <d>)))))
+}
+
+sp {acs*bottom*dock
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^battery <b> ^assigned-done false)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option dock ^q (+ 0.10 (* 0.8 (* (- 1.0 <b>) (- 1.0 <b>)))))
+}
+
+sp {acs*bottom*dock*done
+   (state <s> ^clarion <c> ^io.input-link <il>)
+   (<il> ^habit-mode rules ^battery <b> ^assigned-done true)
+-->
+   (<c> ^habit <x>)
+   (<x> ^option dock ^q (+ 0.50 (* 0.8 (* (- 1.0 <b>) (- 1.0 <b>)))))
+}
+
+###############################################################################
+# 4. ACS INTEGRATION: the top level acts with probability p_explicit
+#    (and only if one of its rules applies)
+###############################################################################
+
+sp {propose*choose-level
+   (state <s> ^clarion <c>)
+   (<c> ^stage level)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name choose-level)
+}
+
+sp {apply*choose-level
+   (state <s> ^operator.name choose-level ^clarion <c>)
+-->
+   (<c> ^draw (rand-float 1.0) ^stage level - ^stage act)
+}
+
+sp {acs*use-top
+   (state <s> ^clarion <c>)
+   (<c> ^stage act ^p-explicit <p> ^draw < <p> ^applicable)
+-->
+   (<c> ^use top)
+}
+
+sp {acs*use-bottom*draw
+   (state <s> ^clarion <c>)
+   (<c> ^stage act ^p-explicit <p> ^draw >= <p>)
+-->
+   (<c> ^use bottom)
+}
+
+sp {acs*use-bottom*no-rule
+   (state <s> ^clarion <c>)
+   (<c> ^stage act -^applicable)
+-->
+   (<c> ^use bottom)
+}
+
+###############################################################################
+# 5. ACT: pick the behaviour and send it to the robot
+###############################################################################
+
+# top level: Boltzmann over rule supports (all 1.0) at tau = top-temperature
+sp {propose*plan-step
+   (state <s> ^clarion <c> ^io.input-link.params.top-temperature <tau>)
+   (<c> ^use top ^applicable <r>)
+   (<r> ^rule <name> ^option <opt>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name plan-step ^rule <name> ^option <opt> ^level top ^u (/ 1.0 <tau>))
+}
+
+# bottom level: Boltzmann over habit Q-values at tau = bottom-temperature
+sp {propose*habit-step
+   (state <s> ^clarion <c> ^io.input-link.params.bottom-temperature <tau>)
+   (<c> ^use bottom ^habit <x>)
+   (<x> ^option <opt> ^q <q>)
+-->
+   (<s> ^operator <o> + =)
+   (<o> ^name habit-step ^rule none ^option <opt> ^level bottom ^q <q> ^u (/ <q> <tau>))
+}
+
+sp {apply*act*output
+   (state <s> ^operator <o> ^clarion <c> ^io.output-link <ol>)
+   (<o> ^name << plan-step habit-step >> ^option <opt> ^level <lev> ^rule <rule>)
+   (<c> ^cycle <n> ^goal <g> ^value <v> ^p-explicit <p> ^level-index <j> ^source <src>
+        ^ach-stimulus <ast> ^ach-deficit <ad> ^ach-strength <as>
+        ^energy-deficit <ed> ^energy-strength <es>)
+-->
+   (<ol> ^command <cmd>)
+   (<cmd> ^cycle <n> ^option <opt> ^level <lev> ^rule <rule> ^goal <g> ^value <v>
+          ^p-explicit <p> ^explicitness-level <j> ^explicitness-source <src>
+          ^ach-stimulus <ast> ^ach-deficit <ad> ^ach-strength <as>
+          ^energy-deficit <ed> ^energy-strength <es>)
+   (<c> ^stage act - ^stage idle ^done-cycle <n>)
+}
+
+sp {apply*act*mark-done
+   (state <s> ^operator <o> ^clarion <c>)
+   (<o> ^name << plan-step habit-step >>)
+   (<c> ^done-cycle {<old> <> <n>} ^cycle <n>)
+-->
+   (<c> ^done-cycle <old> -)
+}
+
+###############################################################################
+# SHARED: copy every computed utility into a numeric-indifferent preference
+###############################################################################
+
+sp {all*numeric-preference
+   (state <s> ^operator <o> +)
+   (<o> ^u <u>)
+-->
+   (<s> ^operator <o> = <u>)
+}
+
+###############################################################################
+# NOTE ON WAITING
+# Between robot cycles nothing is proposed, so if Soar is run while idle it
+# makes a state no-change substate. That substate disappears as soon as the
+# next ^cycle arrives and begin-cycle is proposed, so it never grows into a
+# stack (unlike operators that are never finished). The Python bridge only
+# runs Soar when a new perception is waiting.
+###############################################################################

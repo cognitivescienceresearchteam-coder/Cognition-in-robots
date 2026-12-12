@@ -1,0 +1,4 @@
+numpy
+soar-sml==9.6.5
+# Only the original gridworld analysis scripts additionally need:
+# scipy pandas matplotlib tabulate

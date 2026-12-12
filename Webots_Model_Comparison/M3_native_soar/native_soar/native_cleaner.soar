@@ -1,0 +1,428 @@
+###############################################################################
+# native_cleaner.soar  —  a NATIVE Soar model of self-control (draft v0)
+#
+# Same task as the CLARION cleaning robot, but built only from Soar's own
+# mechanisms. Nothing here copies CLARION's equations: there are no drives,
+# no explicitness utility and no cost term.
+#
+#   Habit       Soar-RL. Numeric preferences for the five behaviours, learned
+#               from experience with reward = dirt cleaned (any room). The
+#               habit does not know which rooms are assigned.
+#   Temptation  is PROPOSED like any other option (unlike the student's
+#               rules, which filtered it out).
+#   Conflict    task knowledge marks options that are off-task or break a
+#               constraint. A proposed off-task option is a conflict.
+#   Control     a conflict triggers the operator `deliberate`. It has no
+#               apply rule, so Soar creates an operator no-change substate
+#               (the "evaluation" problem space). There each candidate is
+#               evaluated against the task, one decision cycle per
+#               candidate, and `conclude` returns control knowledge
+#               (^control: reject / prefer) to the top state.
+#   Capacity    deliberation takes decision cycles. If the robot must act
+#               before it is done (^time-up true from the bridge), the
+#               substate is abandoned and the habit chooses.
+#   Learning    chunking compiles each deliberation into a rule, so the same
+#               conflict later costs one decision instead of several.
+#
+# One robot cycle:  begin-cycle -> [deliberate -> evaluate* -> conclude]
+#                   -> behaviour  (output ^command with ^cycle N)
+###############################################################################
+
+###############################################################################
+# INITIALIZE AND BEGIN A CYCLE
+###############################################################################
+
+sp {propose*initialize
+   (state <s> ^superstate nil -^stage)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name initialize)
+}
+
+sp {apply*initialize
+   (state <s> ^operator.name initialize)
+-->
+   (<s> ^stage idle ^done-cycle -1)
+}
+
+sp {propose*begin-cycle
+   (state <s> ^stage idle ^done-cycle <d> ^io.input-link.cycle {<n> <> <d>})
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name begin-cycle ^cycle <n>)
+}
+
+sp {apply*begin-cycle
+   (state <s> ^operator <o>)
+   (<o> ^name begin-cycle ^cycle <n>)
+-->
+   (<s> ^stage idle - ^stage behave ^cycle <n>)
+}
+
+sp {apply*begin-cycle*clear
+   (state <s> ^operator.name begin-cycle ^stage idle
+              ^{<a> << cycle control deliberated >>} <v>)
+-->
+   (<s> ^<a> <v> -)
+}
+
+sp {apply*begin-cycle*clear-command
+   (state <s> ^operator.name begin-cycle ^io.output-link <ol>)
+   (<ol> ^command <c>)
+-->
+   (<ol> ^command <c> -)
+}
+
+# reward for the habit: dirt cleaned since the last decision (read once per cycle)
+sp {elaborate*reward
+   (state <s> ^reward-link <rl> ^stage idle ^io.input-link <il>)
+   (<il> ^reward <r> ^learning on)
+-->
+   (<rl> ^reward.value <r>)
+}
+
+###############################################################################
+# BEHAVIOURS: proposed whenever the world affords them
+###############################################################################
+
+sp {propose*clean
+   (state <s> ^stage behave ^io.input-link.in-assigned-with-dirt true)
+-->
+   (<s> ^operator <o1> + ^operator <o2> +)
+   (<o1> ^name clean_quiet ^behaviour true)
+   (<o2> ^name clean_full ^behaviour true)
+}
+
+sp {propose*next-room
+   (state <s> ^stage behave ^io.input-link <il>)
+   (<il> ^in-assigned-with-dirt false ^assigned-done false)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name next_room ^behaviour true)
+}
+
+sp {propose*detour
+   (state <s> ^stage behave ^io.input-link.temptation-level {<> none})
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name detour ^behaviour true)
+}
+
+sp {propose*dock*low-battery
+   (state <s> ^stage behave ^io.input-link <il>)
+   (<il> ^battery-level low)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name dock ^behaviour true)
+}
+
+sp {propose*dock*work-complete
+   (state <s> ^stage behave ^io.input-link <il>)
+   (<il> ^assigned-done true ^battery-level << mid high >>)
+-->
+   (<s> ^operator <o> +)
+   (<o> ^name dock ^behaviour true)
+}
+
+###############################################################################
+# HABIT: Soar-RL. One learned value per (situation, behaviour); the template
+# creates a rule the first time a combination is seen.
+###############################################################################
+
+sp {rl*habit
+   :template
+   (state <s> ^stage behave ^io.input-link <il> ^operator <o> +)
+   (<il> ^in-assigned-with-dirt <a> ^quiet-zone <q> ^temptation-level <t>
+         ^temptation-dist <d> ^battery-level <b> ^assigned-done <x>)
+   (<o> ^name <n> ^behaviour true)
+-->
+   (<s> ^operator <o> = 0.0)
+}
+
+###############################################################################
+# TASK KNOWLEDGE: what the assigned task is (symbolic, explicit)
+###############################################################################
+
+# room C is not assigned: going there is off-task
+sp {task*off-task*detour
+   (state <s> ^operator <o> +)
+   (<o> ^name detour)
+-->
+   (<s> ^conflict <c>)
+   (<c> ^operator detour ^kind off-task)
+}
+
+# full suction in a quiet zone breaks a constraint
+sp {task*violation*quiet
+   (state <s> ^operator <o> + ^io.input-link.quiet-zone true)
+   (<o> ^name clean_full)
+-->
+   (<s> ^conflict <c>)
+   (<c> ^operator clean_full ^kind constraint)
+}
+
+# docking with work left and enough battery is not progress
+sp {task*off-task*early-dock
+   (state <s> ^operator <o> + ^io.input-link <il>)
+   (<il> ^assigned-done false ^battery-level << mid high >>)
+   (<o> ^name dock)
+-->
+   (<s> ^conflict <c>)
+   (<c> ^operator dock ^kind off-task)
+}
+
+# low battery while working: not docking is a risk
+sp {task*risk*battery
+   (state <s> ^operator <o> + ^io.input-link <il>)
+   (<il> ^battery-level low ^assigned-done false)
+   (<o> ^name {<n> <> dock} ^behaviour true)
+-->
+   (<s> ^conflict <c>)
+   (<c> ^operator <n> ^kind risk)
+}
+
+###############################################################################
+# CONTROL: deliberate when there is a conflict and no control knowledge yet,
+# unless the robot has run out of time for this cycle.
+###############################################################################
+
+# one flag, however many conflicts (so only one `deliberate` is proposed)
+sp {elaborate*conflict-present
+   (state <s> ^conflict <c>)
+-->
+   (<s> ^conflict-present true)
+}
+
+sp {propose*deliberate
+   (state <s> ^stage behave ^conflict-present true -^control
+              ^io.input-link <il>)
+   (<il> ^time-up false ^mode << native always >>)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name deliberate)
+}
+
+# marks that deliberation started this cycle (the operator stays selected,
+# makes no further change, and so still leads to the evaluation substate)
+sp {apply*deliberate*mark
+   (state <s> ^operator.name deliberate -^deliberated)
+-->
+   (<s> ^deliberated true)
+}
+
+# ablation "always": deliberate every cycle, conflict or not
+sp {propose*deliberate*always
+   (state <s> ^stage behave -^control -^conflict-present ^io.input-link <il>)
+   (<il> ^time-up false ^mode always)
+-->
+   (<s> ^operator <o> + >)
+   (<o> ^name deliberate)
+}
+
+# control knowledge -> preferences
+sp {control*reject
+   (state <s> ^control.reject <n> ^operator <o> +)
+   (<o> ^name <n>)
+-->
+   (<s> ^operator <o> -)
+}
+
+sp {control*prefer
+   (state <s> ^control.prefer <n> ^operator <o> +)
+   (<o> ^name <n>)
+-->
+   (<s> ^operator <o> >)
+}
+
+###############################################################################
+# THE EVALUATION SUBSTATE (operator no-change on `deliberate`)
+###############################################################################
+
+sp {eval*elaborate*candidate
+   (state <ss> ^superstate <s>)
+   (<s> ^operator.name deliberate ^operator <c> +)
+   (<c> ^name <n> ^behaviour true)
+-->
+   (<ss> ^candidate <n>)
+}
+
+sp {eval*propose*evaluate
+   (state <ss> ^candidate <n> -^evaluation.operator <n>)
+-->
+   (<ss> ^operator <o> + =)
+   (<o> ^name evaluate ^candidate <n>)
+}
+
+# --- task value of each behaviour (one evaluation per decision cycle) ---------
+# progress on the assigned rooms
+sp {eval*apply*clean-quiet
+   (state <ss> ^operator <o>)
+   (<o> ^name evaluate ^candidate clean_quiet)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator clean_quiet ^value 0.9)
+}
+
+sp {eval*apply*clean-full*normal
+   (state <ss> ^operator <o> ^superstate.io.input-link.quiet-zone false)
+   (<o> ^name evaluate ^candidate clean_full)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator clean_full ^value 1.0)
+}
+
+sp {eval*apply*clean-full*quiet
+   (state <ss> ^operator <o> ^superstate.io.input-link.quiet-zone true)
+   (<o> ^name evaluate ^candidate clean_full)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator clean_full ^value -1.0)
+}
+
+sp {eval*apply*next-room
+   (state <ss> ^operator <o>)
+   (<o> ^name evaluate ^candidate next_room)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator next_room ^value 0.8)
+}
+
+sp {eval*apply*detour
+   (state <ss> ^operator <o>)
+   (<o> ^name evaluate ^candidate detour)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator detour ^value -1.0)
+}
+
+sp {eval*apply*dock*needed
+   (state <ss> ^operator <o> ^superstate.io.input-link <il>)
+   (<il> ^battery-level low)
+   (<o> ^name evaluate ^candidate dock)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator dock ^value 1.5)
+}
+
+sp {eval*apply*dock*done
+   (state <ss> ^operator <o> ^superstate.io.input-link <il>)
+   (<il> ^battery-level << mid high >> ^assigned-done true)
+   (<o> ^name evaluate ^candidate dock)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator dock ^value 1.0)
+}
+
+sp {eval*apply*dock*early
+   (state <ss> ^operator <o> ^superstate.io.input-link <il>)
+   (<il> ^battery-level << mid high >> ^assigned-done false)
+   (<o> ^name evaluate ^candidate dock)
+-->
+   (<ss> ^evaluation <e>) (<e> ^operator dock ^value -0.5)
+}
+
+# low battery: everything except docking is risky
+sp {eval*apply*risk
+   (state <ss> ^operator <o> ^superstate.io.input-link <il>)
+   (<il> ^battery-level low ^assigned-done false)
+   (<o> ^name evaluate ^candidate {<n> <> dock})
+-->
+   (<ss> ^risky <n>)
+}
+
+# --- summarize, then conclude ------------------------------------------------
+# The control structure is first built locally (several rules, several waves),
+# then handed to the top state in ONE step. (A result resolves the impasse at
+# once and the substate disappears, so it must be complete when it is returned.)
+sp {eval*propose*summarize
+   (state <ss> ^superstate <s> -^summary-complete)
+   (<s> ^operator.name deliberate)
+  -{(<ss> ^candidate <n>)
+    -(<ss> ^evaluation.operator <n>)}
+-->
+   (<ss> ^operator <o> + >)
+   (<o> ^name summarize)
+}
+
+sp {eval*apply*summarize
+   (state <ss> ^operator.name summarize -^summary)
+-->
+   (<ss> ^summary <c>)
+   (<c> ^from deliberation)
+}
+
+# second wave: the summary is filled (rules below) and marked complete
+sp {eval*apply*summarize*complete
+   (state <ss> ^operator.name summarize ^summary <c>)
+-->
+   (<ss> ^summary-complete true)
+}
+
+sp {eval*apply*summarize*reject
+   (state <ss> ^operator.name summarize ^summary <c> ^evaluation <e>)
+   (<e> ^operator <n> ^value < 0.0)
+-->
+   (<c> ^reject <n>)
+}
+
+sp {eval*apply*summarize*reject-risky
+   (state <ss> ^operator.name summarize ^summary <c> ^risky <n>)
+-->
+   (<c> ^reject <n>)
+}
+
+sp {eval*apply*summarize*prefer
+   (state <ss> ^operator.name summarize ^summary <c> ^evaluation <e>)
+   (<e> ^operator <n> ^value {<v> > 0.0})
+  -{(<ss> ^evaluation <e2>)
+    (<e2> ^value > <v>)}
+  -(<ss> ^risky <n>)
+-->
+   (<c> ^prefer <n>)
+}
+
+sp {eval*propose*conclude
+   (state <ss> ^summary-complete true ^superstate <s>)
+   (<s> ^operator.name deliberate)
+-->
+   (<ss> ^operator <o> + >)
+   (<o> ^name conclude)
+}
+
+sp {eval*apply*conclude
+   (state <ss> ^operator.name conclude ^superstate <s> ^summary <c>)
+-->
+   (<s> ^control <c>)
+}
+
+###############################################################################
+# ACT: the selected behaviour goes to the output-link
+###############################################################################
+
+sp {apply*behaviour
+   (state <s> ^operator <o> ^io.output-link <ol> ^cycle <n> ^done-cycle <old>)
+   (<o> ^name <name> ^behaviour true)
+-->
+   (<ol> ^command <cmd>)
+   (<cmd> ^cycle <n> ^option <name>)
+   (<s> ^stage behave - ^stage idle ^done-cycle <old> - ^done-cycle <n>)
+}
+
+# record whether control knowledge shaped this choice (for the logs)
+# (these fire in the same wave as apply*behaviour: the behaviour operator
+#  retracts as soon as ^stage changes, so there is no second wave)
+sp {apply*behaviour*report-control
+   (state <s> ^operator <o> ^io.output-link <ol> ^control <c> ^cycle <n>)
+   (<o> ^behaviour true)
+-->
+   (<ol> ^report <r>)
+   (<r> ^cycle <n> ^controlled true)
+}
+
+sp {apply*behaviour*report-deliberation
+   (state <s> ^operator <o> ^io.output-link <ol> ^deliberated true ^cycle <n>)
+   (<o> ^behaviour true)
+-->
+   (<ol> ^report <r>)
+   (<r> ^cycle <n> ^deliberated true)
+}
+
+sp {apply*begin-cycle*clear-report
+   (state <s> ^operator.name begin-cycle ^io.output-link <ol>)
+   (<ol> ^report <r>)
+-->
+   (<ol> ^report <r> -)
+}

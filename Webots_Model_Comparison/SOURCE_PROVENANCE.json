@@ -1,0 +1,14 @@
+{
+  "input_archives": {
+    "M1_clarion.zip": "43155ba09a7aa0436154a5503f7163c9fc137b6d0725872bd49267281363dc27",
+    "M2_clarion_in_soar.zip": "1f151d9b60006b77d77f191e881f4634964e51a27ee5ddedcf255f68a0ddb9a8",
+    "webots_soar.zip": "cad610e33dca0de735f42776961d2e04997406b7a6fc1bffe79891687c74b830"
+  },
+  "model_source_policy": "Delivered original Python and Soar model sources are byte-for-byte unchanged. Shared adapter and Webots controller changes are outside those model packages.",
+  "excluded_original_artifacts": [
+    "Python caches",
+    "old compiled Webots controller binaries/build directory",
+    "old pioneer_decisions.csv",
+    "M3 SOAR SIM subproject (shared updated project is at webots/)"
+  ]
+}

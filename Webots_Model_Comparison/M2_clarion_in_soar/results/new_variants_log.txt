@@ -1,0 +1,14 @@
+M2: CLARION written in Soar (Soar 9.6.5): 6000 episodes
+  500/6000 episodes, 32 s
+  1000/6000 episodes, 57 s
+  1500/6000 episodes, 77 s
+  2000/6000 episodes, 107 s
+  2500/6000 episodes, 126 s
+  3000/6000 episodes, 177 s
+  3500/6000 episodes, 218 s
+  4000/6000 episodes, 244 s
+  4500/6000 episodes, 266 s
+  5000/6000 episodes, 289 s
+  5500/6000 episodes, 311 s
+  6000/6000 episodes, 333 s
+  6000 episodes in 333 s -> results/new_variants_seeds_1-200.csv
