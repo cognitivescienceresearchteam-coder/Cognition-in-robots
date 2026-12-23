@@ -1,0 +1,12 @@
+{
+  "first_seed": 21040,
+  "seeds": 10,
+  "train_rows": 360,
+  "test_rows": 90,
+  "return_mae": [
+    0.09660900868031404,
+    0.0
+  ],
+  "gap_mae": 0.09660900868031404,
+  "constant_gap_mae": 0.140262723568554
+}

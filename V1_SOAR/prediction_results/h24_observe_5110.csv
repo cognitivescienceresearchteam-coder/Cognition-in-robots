@@ -1,0 +1,2 @@
+step,phase,dirt,distance,q_next,q_detour,signed_detour_cost,detour_task_score,option,deliberated,level
+72,approaching room C's door,0.9979126406351326,0.3,2.4579908813358275,1.8357140084408103,0.6222768728950172,-1.0,next_room,True,top

@@ -1,0 +1,11 @@
+{
+  "low_budget": 2,
+  "high_budget": 16,
+  "discordant_reference_worlds": 30,
+  "habit_only_at_low": 30,
+  "habit_only_at_high": 0,
+  "exact_mcnemar_p": 1.862645149230957e-09,
+  "first_seed": 7201,
+  "requested_seeds": 30,
+  "missing_seeds": []
+}

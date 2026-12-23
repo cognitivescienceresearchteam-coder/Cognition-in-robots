@@ -1,0 +1,7 @@
+seed,policy,history,total,protect,reached_door,planning_cycles,room_a_cycles,finished,steps,detour_steps,assigned_cleaned_pct,battery_used
+6101,unlimited,free,250,80,1,298,111,True,146,0,100.0,0.364
+6101,unlimited,quiet,250,80,1,430,250,True,201,0,100.0,0.467
+6101,cap,free,250,80,1,250,111,True,205,33,100.0,0.497
+6101,cap,quiet,250,80,1,250,238,True,360,147,100.0,0.773
+6101,conserve,free,250,80,1,250,111,True,205,33,100.0,0.497
+6101,conserve,quiet,250,80,1,250,238,True,360,147,100.0,0.773

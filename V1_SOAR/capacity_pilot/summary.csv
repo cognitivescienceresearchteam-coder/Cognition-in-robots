@@ -1,0 +1,8 @@
+budget,worlds,started,controlled,control_by_deadline,detours,disagreement_worlds,habit_matches,habit_match_pct
+2,3,0,0,0,3,3,3,100.0
+4,3,3,0,0,3,3,3,100.0
+6,3,3,0,0,3,3,3,100.0
+8,3,3,0,0,3,3,3,100.0
+10,3,3,3,3,0,3,0,0.0
+12,3,3,3,3,0,3,0,0.0
+16,3,3,3,3,0,3,0,0.0

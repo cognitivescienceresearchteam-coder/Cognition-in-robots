@@ -1,0 +1,7 @@
+seed,policy,history,step,phase,room,gate,reserve_before,planning_cycles,reserve_after,started,controlled,option,exhausted_during
+6101,unlimited,free,60,matched doorway,corridor,open,,7,,1,1,next_room,0
+6101,unlimited,quiet,60,matched doorway,corridor,open,,7,,1,1,next_room,0
+6101,cap,free,60,matched doorway,corridor,open,115,7,108,1,1,next_room,0
+6101,cap,quiet,60,matched doorway,corridor,empty,0,0,0,0,0,detour,0
+6101,conserve,free,60,matched doorway,corridor,open,115,7,108,1,1,next_room,0
+6101,conserve,quiet,60,matched doorway,corridor,empty,0,0,0,0,0,detour,0
